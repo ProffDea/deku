@@ -1,4 +1,4 @@
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use no_std_io::io::{Read, Seek, Write};
 
@@ -69,6 +69,77 @@ where
         self.as_ref().to_writer(writer, ctx)?;
         Ok(())
     }
+}
+
+impl<'a, T, Ctx> DekuReader<'a, Ctx> for Weak<T>
+where
+	T: DekuReader<'a, Ctx>,
+	Ctx: Copy,
+{
+	fn from_reader_with_ctx<R: Read + Seek>(
+		reader: &mut Reader<R>,
+		inner_ctx: Ctx,
+	) -> Result<Self, DekuError> {
+		let val = <T>::from_reader_with_ctx(reader, inner_ctx)?;
+		Ok(Arc::downgrade(&Arc::new(val)))
+	}
+}
+
+impl<'a, T, Ctx, Predicate> DekuReader<'a, (Limit<T, Predicate>, Ctx)> for Weak<[T]>
+where
+	T: DekuReader<'a, Ctx>,
+	Ctx: Copy,
+	Predicate: FnMut(&T) -> bool,
+{
+	fn from_reader_with_ctx<R: Read + Seek>(
+		reader: &mut Reader<R>,
+		(limit, inner_ctx): (Limit<T, Predicate>, Ctx),
+	) -> Result<Self, DekuError> {
+		// use Vec<T>'s implementation and convert to Weak<[T]>
+		let val = <Vec<T>>::from_reader_with_ctx(reader, (limit, inner_ctx))?;
+		Ok(Arc::downgrade(&Arc::from(val.into_boxed_slice())))
+	}
+}
+
+impl<T, Ctx> DekuWriter<Ctx> for Weak<[T]>
+where
+	T: DekuWriter<Ctx>,
+	Ctx: Copy,
+{
+	/// Write all `T`s to bits
+	fn to_writer<W: Write + Seek>(
+		&self,
+		writer: &mut Writer<W>,
+		ctx: Ctx,
+	) -> Result<(), DekuError> {
+		self.upgrade()
+			.map(|value| -> Result<(), DekuError> {
+				for v in value.as_ref() {
+					v.to_writer(writer, ctx)?;
+				}
+				Ok(())
+			})
+			.transpose()?;
+		Ok(())
+	}
+}
+
+impl<T, Ctx> DekuWriter<Ctx> for Weak<T>
+where
+	T: DekuWriter<Ctx>,
+	Ctx: Copy,
+{
+	/// Write all `T`s to bits
+	fn to_writer<W: Write + Seek>(
+		&self,
+		writer: &mut Writer<W>,
+		ctx: Ctx,
+	) -> Result<(), DekuError> {
+		self.upgrade()
+			.map(|value| -> Result<(), DekuError> { value.as_ref().to_writer(writer, ctx) })
+			.transpose()?;
+		Ok(())
+	}
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@ mod ipaddr;
 mod nonzero;
 mod option;
 mod primitive;
+mod rc;
 mod slice;
 mod tuple;
 mod unit;
